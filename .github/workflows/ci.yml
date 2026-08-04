@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Well clear of the ~15 minutes a cold run takes, but far short of the 6 hour
+    # default, so a solver that fails to converge cannot hold a runner all day.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            shell: bash
+          - name: macOS
+            os: macos-latest
+            shell: bash
+          - name: Windows
+            os: windows-latest
+            # muriqui builds with GNU make and g++; MSYS2 provides both, and
+            # using its bash means every step below is the same on all three.
+            shell: msys2 {0}
+
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSYS2
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          # inherit so the Julia installed below stays on PATH inside MSYS2
+          path-type: inherit
+          update: true
+          install: >-
+            make
+            mingw-w64-x86_64-gcc
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.10"
+
+      # ASL, Ipopt, Cbc and GLPK come from Julia JLL artifacts: the only source
+      # offering all four, built consistently, on all three platforms. ASL in
+      # particular is packaged by none of apt, brew or vcpkg.
+      - name: Install dependencies
+        run: julia --color=yes --project=.github/julia -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Configure
+        run: julia --color=yes --project=.github/julia .github/julia/configure.jl .
+
+      - name: Build
+        run: bash .github/scripts/build.sh
+
+      - name: Test
+        run: julia --color=yes --project=.github/julia .github/julia/runtests.jl
+
+      - name: Upload binary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: muriqui-${{ matrix.name }}
+          path: |
+            muriqui
+            muriqui.exe
+          if-no-files-found: warn
+          retention-days: 7

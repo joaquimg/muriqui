@@ -1,0 +1,4 @@
+# Shell scripts here run on Linux and macOS runners, where CRLF line endings
+# make bash fail with confusing errors. Pin them to LF regardless of the
+# committer's core.autocrlf setting.
+*.sh text eol=lf
